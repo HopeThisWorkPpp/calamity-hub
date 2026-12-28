@@ -1905,12 +1905,12 @@ if inGame then
     end)
 end
 
--- Zero Hub shaped pages. only calls that are in the client.
--- Challenge:FireServer("Ready") after the intro. Servers:FireServer("quick"|"fresh"|"code").
--- boss markers: ReplicatedStorage.Titan.ChallengeBosses, Map/Setup/ChallengeGrounds/<Name>
+-- Zero Hub shaped pages. calls from the client and the journal, not guesses.
+-- boss doors: ReplicatedStorage.Titan.Journal Bosses[].Door
+-- Challenge:FireServer("Ready"), Servers:FireServer("quick"|"fresh"|"code")
+-- BossRoom:FireServer({K="Answer", Id=id, Yes=true}) and {K="Done", Id=id}
 if inGame then
     local Players = game:GetService("Players")
-    local Tags = game:GetService("CollectionService")
     local V = Vector3.new
 
     local function remote(name)
@@ -1920,34 +1920,22 @@ if inGame then
     end
     local function isBoss(m) return m:GetAttribute("Boss") ~= nil or m:GetAttribute("BossId") ~= nil end
 
+    -- Door is the journal pin. Path is the streamed marker. path wins when it is loaded.
     local BOSSES = {
-        { id = "yuta", name = "Yuta Okkotsu", path = "Map/Setup/ChallengeGrounds/Yuta" },
-        { id = "higuruma", name = "Hiromi Higuruma", path = "Map/Setup/ChallengeGrounds/Higuruma" },
-        { id = "megumi", name = "Megumi Fushiguro", path = "Map/Setup/ChallengeGrounds/Megumi" },
-        { id = "hanami", name = "Hanami", path = "Map/Setup/ChallengeGrounds/Hanami" },
-        { id = "jogo", name = "Jogo", path = "Map/Setup/ChallengeGrounds/Jogo" },
-        { id = "meimei", name = "Mei Mei", path = "Map/Setup/ChallengeGrounds/MeiMei" },
-        { id = "maki", name = "Maki Zenin", path = "Map/Setup/ChallengeGrounds/Maki" },
-        { id = "gojo", name = "Satoru Gojo", path = "Map/Setup/ChallengeGrounds/Gojo" },
+        { id = "yuta", name = "Yuta Okkotsu", path = "Map/Setup/ChallengeGrounds/Yuta", door = V(152, 5, 2342) },
+        { id = "toji", name = "Toji Fushiguro", path = "Map/Setup/ChallengeGrounds/Toji", door = V(-626, 4, -146) },
+        { id = "choso", name = "Choso", path = "Map/Setup/ChallengeGrounds/Choso", door = V(1271, 26, 2228) },
+        { id = "naoya", name = "Naoya Zenin", path = "Map/Setup/ChallengeGrounds/Naoya", door = V(942, 99, -665) },
+        { id = "higuruma", name = "Hiromi Higuruma", path = "Map/Setup/ChallengeGrounds/HigurumaBath", door = V(-2869, 29, -306) },
+        { id = "megumi", name = "Megumi Fushiguro", path = "Map/Setup/ChallengeGrounds/MegumiSeat", door = V(1204, 44, -2224) },
+        { id = "hanami", name = "Hanami", path = "Map/Setup/ChallengeGrounds/Hanami", door = V(-2855, 30, 524) },
+        { id = "jogo", name = "Jogo", path = "Map/Setup/ChallengeGrounds/Jogo", door = V(850, 30, -2404) },
+        { id = "meimei", name = "Mei Mei", path = "Map/Setup/ChallengeGrounds/MeiMei", door = V(1236, 39, -2886) },
+        { id = "maki", name = "Maki Zenin", path = "Map/Setup/ChallengeGrounds/Maki", door = V(-1560, 26.7, -206) },
+        { id = "gojo", name = "Satoru Gojo", path = "Map/Setup/ChallengeGrounds/GojoWait", door = V(-1187, 63, 640) },
+        { id = "sukuna", name = "Ryomen Sukuna", path = "Map/Setup/ChallengeGrounds/Sukuna", door = V(1640, 62, -2838) },
     }
     local picked = BOSSES[1]
-
-    local page = UI.page("Farm", "Boss Run")
-    local run = page.card(1, "Boss run")
-    run.label("Warps to the challenge ground, fires the Challenge prompt, then Challenge Ready. Farm kills it. Remnant prompts get fired after.")
-    local bossButton
-    bossButton = run.button("Boss: " .. picked.name, function()
-        local i = 1
-        for n, b in ipairs(BOSSES) do if b == picked then i = n break end end
-        picked = BOSSES[i % #BOSSES + 1]
-        bossButton.Text = "Boss: " .. picked.name
-        C.set("bossPick", picked.id)
-    end)
-    run.toggle("bossRun", "Boss run")
-    run.toggle("bossSkipBusy", "Skip if another player is there")
-    run.toggle("bossLoot", "Loot the remnant")
-    run.toggle("bossHop", "Hop server after the remnant")
-    local status = run.label("idle")
 
     local function marker(boss)
         local o = workspace
@@ -1955,6 +1943,7 @@ if inGame then
         if o and (o:IsA("Model") or o:IsA("BasePart")) then
             return o:IsA("Model") and o:GetPivot().Position or o.Position
         end
+        return boss.door
     end
     local function nearPlayer(pos)
         for _, p in ipairs(Players:GetPlayers()) do
@@ -1969,41 +1958,51 @@ if inGame then
         for _, d in ipairs(workspace:GetDescendants()) do
             if d:IsA("ProximityPrompt") and d.Enabled then
                 local hit = false
-                for _, n in ipairs(names) do if string.find(string.lower(d.Name), n, 1, true) then hit = true break end end
+                local low = string.lower(d.Name .. " " .. (d.ActionText or ""))
+                for _, n in ipairs(names) do if string.find(low, n, 1, true) then hit = true break end end
                 if hit then
                     local parent = d.Parent
                     local p = parent and (parent:IsA("BasePart") and parent.Position or parent:IsA("Model") and parent:GetPivot().Position)
-                    if p and (p - pos).Magnitude < 30 then
-                        pcall(fireproximityprompt, d)
-                    end
+                    if p and (p - pos).Magnitude < 40 then pcall(fireproximityprompt, d) end
                 end
             end
         end
     end
+
+    local page = UI.page("Farm", "Boss Run")
+    local run = page.card(1, "Boss run")
+    run.label("Warps to the journal door, fires the Challenge prompt, then Challenge Ready. Farm kills it. Remnant prompts get fired after.")
+    local bossButton
+    bossButton = run.button("Boss: " .. picked.name, function()
+        local i = 1
+        for n, b in ipairs(BOSSES) do if b == picked then i = n break end end
+        picked = BOSSES[i % #BOSSES + 1]
+        bossButton.Text = "Boss: " .. picked.name
+        C.set("bossPick", picked.id)
+    end)
+    run.toggle("bossRun", "Boss run")
+    run.toggle("bossSkipBusy", "Skip if another player is there")
+    run.toggle("bossLoot", "Loot the remnant")
+    run.toggle("bossHop", "Hop server after the remnant")
+    local status = run.label("idle")
 
     local hopped = false
     C.loop(2, function()
         if not C.values.bossRun then status.Text = "off" return end
         if UI.toggles.farm_boss then UI.toggles.farm_boss(true) end
         local pos = marker(picked)
-        if not pos then status.Text = picked.name .. " ground not loaded" return end
+        if not pos then status.Text = picked.name .. " has no door" return end
         if C.values.bossSkipBusy and nearPlayer(pos) then status.Text = "someone is already there" return end
         local _, _, root = C.parts()
         if not root then return end
         local bossNear = false
         for _, e in ipairs(C.entities()) do
-            if not e.player and isBoss(e.model) and (e.root.Position - pos).Magnitude < 200 then bossNear = true break end
+            if not e.player and isBoss(e.model) and (e.root.Position - root.Position).Magnitude < 200 then bossNear = true break end
         end
-        if bossNear then
-            hopped = false
-            status.Text = "fighting " .. picked.name
-            return
-        end
-        if C.values.bossLoot then
-            firePrompts(root.Position, { "remnant", "seal", "claim", "loot" })
-        end
-        if (root.Position - pos).Magnitude > 25 then
-            if C.warp then C.warp(CFrame.new(pos + V(0, 5, 6)), picked.name) end
+        if bossNear then hopped = false status.Text = "fighting " .. picked.name return end
+        if C.values.bossLoot then firePrompts(root.Position, { "remnant", "seal", "claim", "loot" }) end
+        if (root.Position - pos).Magnitude > 30 then
+            if C.warp then C.warp(CFrame.new(pos + V(0, 6, 8)), picked.name) end
             status.Text = "going to " .. picked.name
             return
         end
@@ -2013,7 +2012,7 @@ if inGame then
         status.Text = "challenged " .. picked.name
         if C.values.bossHop and not hopped then
             hopped = true
-            task.delay(25, function()
+            task.delay(30, function()
                 if not C.values.bossRun or not C.values.bossHop then return end
                 local s = remote("Servers")
                 if s then s:FireServer("quick") end
@@ -2038,10 +2037,73 @@ if inGame then
         if s and type(code) == "string" and code ~= "" then s:FireServer("code", code) end
     end)
 
+    -- combat paths that exist. insta kill has no damage remote in the dump.
     local combat = C.battle and C.battle.card(2, "Zero Hub combat")
     if combat then
-        combat.label("Perma block is the Block toggle on this page. Execute is Auto Execute. Insta kill, no stun, no knockback, chokeout args, and boss timers are not in the dump. Run capture.lua and send the log.")
+        combat.label("Perma block holds Block. Auto skills fires each hotbar name as an input. No stun clears busy and state locally. Chokeout fires the remote plus Execute on a downed target. Insta kill is not here. there is no damage call in the dump.")
         combat.toggle("permaBlock", "Perma block", function(v) C.send("Block", v) end)
+        combat.toggle("autoSkills", "Auto skills")
+        combat.toggle("noStun", "No stun")
+        combat.toggle("autoChoke", "Auto chokeout and execute")
+    end
+
+    C.loop(0.4, function()
+        if C.values.noStun then
+            local c = C.me.Character
+            if c then
+                pcall(function() c:SetAttribute("busy", false) end)
+                pcall(function() c:SetAttribute("state", "neutral") end)
+            end
+        end
+        if C.values.autoSkills then
+            local list = C.attr("Hotbar") or C.attr("SkillList")
+            if type(list) == "string" then
+                local ok, decoded = pcall(function() return game:GetService("HttpService"):JSONDecode(list) end)
+                list = ok and decoded or nil
+            end
+            if type(list) == "table" then
+                for _, s in ipairs(list) do
+                    local name = type(s) == "string" and s or (type(s) == "table" and s.name)
+                    if type(name) == "string" and name ~= "" then
+                        C.send(name, true)
+                        task.delay(0.15, function() C.send(name, false) end)
+                    end
+                end
+            end
+        end
+        if C.values.autoChoke then
+            local _, _, root = C.parts()
+            if not root then return end
+            for _, e in ipairs(C.entities()) do
+                if not e.player and (e.root.Position - root.Position).Magnitude < 12 then
+                    local down = e.model:GetAttribute("KnockedDown") or e.model:GetAttribute("Downed")
+                    local choke = e.model:GetAttribute("Chokeout")
+                    if down or choke then
+                        C.send("Execute", true)
+                        task.delay(0.2, function() C.send("Execute", false) end)
+                        local r = remote("Chokeout")
+                        if r then
+                            pcall(function() r:FireServer() end)
+                            pcall(function() r:FireServer(e.model) end)
+                        end
+                        break
+                    end
+                end
+            end
+        end
+    end)
+
+    -- party boss invites. BossRoom sends {K="Ask", Id=...}. answering Yes joins.
+    local bossRoom = remote("BossRoom")
+    if bossRoom then
+        C.connect(bossRoom.OnClientEvent, function(payload)
+            if type(payload) ~= "table" or not C.values.bossRun then return end
+            if payload.K == "Ask" and payload.Id then
+                bossRoom:FireServer({ K = "Answer", Id = payload.Id, Yes = true })
+            elseif payload.K == "Cutscene" and payload.Id then
+                bossRoom:FireServer({ K = "Done", Id = payload.Id })
+            end
+        end)
     end
 end
 

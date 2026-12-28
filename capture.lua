@@ -20,6 +20,12 @@ local function pack(...)
     for i = 1, n do
         local v = select(i, ...)
         local ok, s = pcall(function()
+            if typeof(v) == "buffer" and type(buffer) == "table" and buffer.tostring then
+                local raw = buffer.tostring(v)
+                local hex = {}
+                for c in string.gmatch(raw, ".") do hex[#hex + 1] = string.format("%02x", string.byte(c)) end
+                return "buf[" .. table.concat(hex, " ") .. "]"
+            end
             if typeof(v) == "Instance" then return v:GetFullName() end
             if type(v) == "table" then return Http:JSONEncode(v) end
             return tostring(v)

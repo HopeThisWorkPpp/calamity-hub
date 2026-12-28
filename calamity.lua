@@ -2062,12 +2062,10 @@ if inGame then
     end
 end
 
--- progression. only calls the client itself fires.
--- MissionAction:FireServer("go"|"answer"|"ready") from Missions.lua
--- UseItem:InvokeServer(id) from Inventory.lua
--- InvestStat:InvokeServer(name, n) from CursedMenu.lua
--- Raids:FireServer("Ready") from the Jobs wiring already confirmed
--- Veil is not fired here. the server issues the token on VeilChant. 04h answers it.
+-- jobs. the phone UI path, not a blind loop.
+-- Phone:FireServer("In") clocks in when state is off. Phone.lua
+-- MissionEvent OnClientEvent Kind "Call" sets MissionCall "ringing".
+-- MissionAction:FireServer("answer") only then. "go" after the lines. "ready" on Arrive.
 if inGame then
     local function remote(name)
         local t = game:GetService("ReplicatedStorage"):FindFirstChild("Titan")
@@ -2077,22 +2075,63 @@ if inGame then
 
     local page = UI.page("Farm", "Progress")
     local jobs = page.card(1, "Phone jobs")
-    jobs.label("Grade XP is sorcerer work. Clock in at Jujutsu Tech. This sends the same MissionAction strings the phone UI sends.")
+    jobs.label("Clock in at Jujutsu Tech. This sends Phone In, then answers the call the server actually sends.")
     jobs.toggle("autoJob", "Auto job")
     jobs.toggle("autoKneel", "Kneel at a shrine when the prompt is in range")
     jobs.toggle("autoRaidReady", "Raid ready")
     local status = jobs.label("idle")
 
-    C.loop(4, function()
-        if C.values.autoJob then
-            local r = remote("MissionAction")
-            if r then
-                pcall(function() r:FireServer("go") end)
-                pcall(function() r:FireServer("answer") end)
-                pcall(function() r:FireServer("ready") end)
-                status.Text = "job go/answer/ready"
+    local action = remote("MissionAction")
+    local phone = remote("Phone")
+    local event = remote("MissionEvent")
+
+    local function fire(name)
+        if action then pcall(function() action:FireServer(name) end) end
+    end
+
+    if event and event.OnClientEvent then
+        C.connect(event.OnClientEvent, function(payload)
+            if not C.values.autoJob or type(payload) ~= "table" then return end
+            if payload.Kind == "Call" then
+                status.Text = "ringing " .. tostring(payload.Id)
+                task.delay(0.4, function()
+                    if not C.values.autoJob then return end
+                    fire("answer")
+                    status.Text = "answered"
+                    task.delay(0.6, function()
+                        if not C.values.autoJob then return end
+                        fire("go")
+                        status.Text = "go"
+                    end)
+                end)
+            elseif payload.Kind == "Arrive" then
+                task.delay(0.5, function()
+                    if not C.values.autoJob then return end
+                    fire("ready")
+                    status.Text = "ready"
+                end)
             end
+        end)
+    end
+
+    C.loop(2, function()
+        if not C.values.autoJob then return end
+        local state = C.me:GetAttribute("PhoneState")
+        if phone and (state == nil or state == "off") then
+            pcall(function() phone:FireServer("In") end)
+            status.Text = "clocked in"
         end
+        local call = C.me:GetAttribute("MissionCall")
+        if call == "ringing" then
+            fire("answer")
+            status.Text = "answer"
+        elseif call == "talking" then
+            fire("go")
+            status.Text = "go"
+        end
+    end)
+
+    C.loop(4, function()
         if C.values.autoKneel and type(fireproximityprompt) == "function" then
             local _, _, root = C.parts()
             if root then

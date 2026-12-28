@@ -2036,60 +2036,16 @@ if inGame then
         if s and type(code) == "string" and code ~= "" then s:FireServer("code", code) end
     end)
 
-    -- combat paths that exist. insta kill has no damage remote in the dump.
+    -- combat paths confirmed in source. Challenge Ready, Servers, BossRoom Answer/Done.
+    -- no damage remote exists. chokeout has a remote and no client FireServer. not wired.
     local combat = C.battle and C.battle.card(2, "Zero Hub combat")
     if combat then
-        combat.label("Perma block holds Block. Auto skills fires each hotbar name as an input. No stun clears busy and state locally. Chokeout fires the remote plus Execute on a downed target. Insta kill is not here. there is no damage call in the dump.")
+        combat.label("Perma block holds Block. Everything else on this card needs a call the client actually fires. There is no damage remote.")
         combat.toggle("permaBlock", "Perma block", function(v) C.send("Block", v) end)
-        combat.toggle("autoSkills", "Auto skills")
-        combat.toggle("noStun", "No stun")
-        combat.toggle("autoChoke", "Auto chokeout and execute")
     end
 
     C.loop(0.4, function()
-        if C.values.noStun then
-            local c = C.me.Character
-            if c then
-                pcall(function() c:SetAttribute("busy", false) end)
-                pcall(function() c:SetAttribute("state", "neutral") end)
-            end
-        end
-        if C.values.autoSkills then
-            local list = C.attr("Hotbar") or C.attr("SkillList")
-            if type(list) == "string" then
-                local ok, decoded = pcall(function() return game:GetService("HttpService"):JSONDecode(list) end)
-                list = ok and decoded or nil
-            end
-            if type(list) == "table" then
-                for _, s in ipairs(list) do
-                    local name = type(s) == "string" and s or (type(s) == "table" and s.name)
-                    if type(name) == "string" and name ~= "" then
-                        C.send(name, true)
-                        task.delay(0.15, function() C.send(name, false) end)
-                    end
-                end
-            end
-        end
-        if C.values.autoChoke then
-            local _, _, root = C.parts()
-            if not root then return end
-            for _, e in ipairs(C.entities()) do
-                if not e.player and (e.root.Position - root.Position).Magnitude < 12 then
-                    local down = e.model:GetAttribute("KnockedDown") or e.model:GetAttribute("Downed")
-                    local choke = e.model:GetAttribute("Chokeout")
-                    if down or choke then
-                        C.send("Execute", true)
-                        task.delay(0.2, function() C.send("Execute", false) end)
-                        local r = remote("Chokeout")
-                        if r then
-                            pcall(function() r:FireServer() end)
-                            pcall(function() r:FireServer(e.model) end)
-                        end
-                        break
-                    end
-                end
-            end
-        end
+        if C.values.permaBlock then C.send("Block", true) end
     end)
 
     -- party boss invites. BossRoom sends {K="Ask", Id=...}. answering Yes joins.
@@ -2106,7 +2062,12 @@ if inGame then
     end
 end
 
--- progression. phone jobs, veil, shrine kneel, raid ready. only calls in the client.
+-- progression. only calls the client itself fires.
+-- MissionAction:FireServer("go"|"answer"|"ready") from Missions.lua
+-- UseItem:InvokeServer(id) from Inventory.lua
+-- InvestStat:InvokeServer(name, n) from CursedMenu.lua
+-- Raids:FireServer("Ready") from the Jobs wiring already confirmed
+-- Veil is not fired here. the server issues the token on VeilChant. 04h answers it.
 if inGame then
     local function remote(name)
         local t = game:GetService("ReplicatedStorage"):FindFirstChild("Titan")
@@ -2116,46 +2077,27 @@ if inGame then
 
     local page = UI.page("Farm", "Progress")
     local jobs = page.card(1, "Phone jobs")
-    jobs.label("Grade XP comes from sorcerer work. Clock in at Jujutsu Tech, then this sends MissionAction go, answer and ready.")
+    jobs.label("Grade XP is sorcerer work. Clock in at Jujutsu Tech. This sends the same MissionAction strings the phone UI sends.")
     jobs.toggle("autoJob", "Auto job")
-    jobs.toggle("autoVeil", "Raise veil when nothing is nearby")
-    jobs.toggle("autoKneel", "Kneel at a shrine when close")
+    jobs.toggle("autoKneel", "Kneel at a shrine when the prompt is in range")
     jobs.toggle("autoRaidReady", "Raid ready")
     local status = jobs.label("idle")
 
-    local function fireJob(action)
-        local r = remote("MissionAction")
-        if r then pcall(function() r:FireServer(action) end) end
-    end
-
-    C.loop(3, function()
-        if not C.values.autoJob then return end
-        fireJob("go")
-        fireJob("answer")
-        fireJob("ready")
-        status.Text = "job actions sent"
-    end)
-
     C.loop(4, function()
-        if C.values.autoVeil and not C.farming then
-            local _, _, root = C.parts()
-            if root then
-                local near = false
-                for _, e in ipairs(C.entities()) do
-                    if not e.player and C.hostile(e.model) and (e.root.Position - root.Position).Magnitude < 80 then near = true break end
-                end
-                if not near then
-                    C.send("Veil", true)
-                    task.delay(0.15, function() C.send("Veil", false) end)
-                    status.Text = "veil"
-                end
+        if C.values.autoJob then
+            local r = remote("MissionAction")
+            if r then
+                pcall(function() r:FireServer("go") end)
+                pcall(function() r:FireServer("answer") end)
+                pcall(function() r:FireServer("ready") end)
+                status.Text = "job go/answer/ready"
             end
         end
         if C.values.autoKneel and type(fireproximityprompt) == "function" then
             local _, _, root = C.parts()
             if root then
                 for _, d in ipairs(workspace:GetDescendants()) do
-                    if d:IsA("ProximityPrompt") and d.Enabled and string.find(string.lower(d.Name .. (d.ActionText or "")), "kneel", 1, true) then
+                    if d:IsA("ProximityPrompt") and d.Enabled and string.find(string.lower(d.ActionText or ""), "kneel", 1, true) then
                         local p = d.Parent
                         local pos = p and (p:IsA("BasePart") and p.Position or p:IsA("Model") and p:GetPivot().Position)
                         if pos and (pos - root.Position).Magnitude < 12 then
@@ -2170,26 +2112,6 @@ if inGame then
         if C.values.autoRaidReady then
             local r = remote("Raids")
             if r then r:FireServer("Ready") status.Text = "raid ready" end
-        end
-    end)
-
-    local skills = page.card(2, "Skills in farm")
-    skills.label("Fires each hotbar name as an input while a farm is on. Output gates the moves. spend it at the shrine.")
-    skills.toggle("farmSkills", "Use hotbar skills while farming")
-    C.loop(1.2, function()
-        if not C.values.farmSkills or not C.farming then return end
-        local list = C.attr("Hotbar")
-        if type(list) == "string" then
-            local ok, decoded = pcall(function() return game:GetService("HttpService"):JSONDecode(list) end)
-            list = ok and decoded or nil
-        end
-        if type(list) ~= "table" then return end
-        for _, s in ipairs(list) do
-            local name = type(s) == "string" and s or (type(s) == "table" and s.name)
-            if type(name) == "string" and name ~= "" then
-                C.send(name, true)
-                task.delay(0.12, function() C.send(name, false) end)
-            end
         end
     end)
 end

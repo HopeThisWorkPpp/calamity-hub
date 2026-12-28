@@ -674,10 +674,10 @@ if inGame then
     end
     local opts = farm.card(2, "Farm settings")
     -- 4 studs sat inside mob swings. saved configs still on that default get moved out.
-    if C.values.farmDist == nil or C.values.farmDist <= 4 then C.set("farmDist", 8) end
-    if C.values.farmHeight == nil or C.values.farmHeight == 0 then C.set("farmHeight", 2) end
-    opts.slider("farmDist", "Distance from target", 5, 16, 8)
-    opts.slider("farmHeight", "Height offset", -4, 8, 2)
+    if C.values.farmDist == nil or C.values.farmDist >= 8 then C.set("farmDist", 5) end
+    if C.values.farmHeight == nil then C.set("farmHeight", 1) end
+    opts.slider("farmDist", "Distance from target", 3, 12, 5)
+    opts.slider("farmHeight", "Height offset", -2, 6, 1)
     opts.slider("farmRange", "Search range", 100, 3000, 1000)
     opts.toggle("farmBlock", "Hold block between swings")
     if C.values.farmOrbit == nil then C.values.farmOrbit = true end
@@ -715,8 +715,8 @@ if inGame then
     end
     paint()
 
-    local lastCrit, home, retreating, lastHit, orbit = 0, nil, false, 0, 0
-    local prevHp, guarding = nil, false
+    local lastCrit, home, retreating, lastHit, standAngle = 0, nil, false, 0, 0
+    local prevHp, guarding, nextSwing = nil, false, 0
     local function guard(down)
         if C.parrying then guarding = false return end
         if not C.values.farmBlock then down = false end
@@ -729,25 +729,26 @@ if inGame then
         if hum and prevHp and hum.Health < prevHp - 1.5 then lastHit = os.clock() end
         prevHp = hum and hum.Health
     end)
-    C.loop(0.1, function()
+    C.loop(0.08, function()
         local _, hum, body = C.parts()
         if not body then
             home, retreating, C.farming = nil, false, false
             guard(false)
             return
         end
-        -- remember where you stood before farming: that is the retreat spot
         if not farming() then home, retreating, C.farming = body.CFrame, false, false end
         home = home or body.CFrame
         C.farming = farming()
         local hp = hum.Health / hum.MaxHealth * 100
-        if farming() and hp < C.values.farmHp then retreating = true end
+        if farming() and hp < (tonumber(C.values.farmHp) or 40) then retreating = true end
         if retreating then
-            if hp >= math.max(80, C.values.farmHp) then
+            if hp >= math.max(80, tonumber(C.values.farmHp) or 40) then
                 retreating = false
             else
-                body.CFrame = home
-                body.AssemblyLinearVelocity = Vector3.zero
+                if (body.Position - home.Position).Magnitude > 4 then
+                    body.CFrame = home
+                    body.AssemblyLinearVelocity = Vector3.zero
+                end
                 guard(true)
                 now("Doing", "healing")
                 now("Target", "-")
@@ -756,58 +757,56 @@ if inGame then
         end
         for _, id in ipairs(order) do
             if C.values["farm_" .. id] then
-                local limit = hum.MaxHealth * C.values.farmStrong
-                local e, root = find(C.values.farmRange, function(m)
+                local limit = hum.MaxHealth * (tonumber(C.values.farmStrong) or 3)
+                local e, root = find(tonumber(C.values.farmRange) or 1000, function(m)
                     local h = m:FindFirstChildOfClass("Humanoid")
                     return h ~= nil and h.MaxHealth <= limit and FARMS[id].match(m)
                 end)
                 if e then
                     now("Doing", FARMS[id].name)
                     now("Target", label(e.model))
-                    -- stay on the side you are already on, outside the swing, instead of
-                    -- snapping through the mob to a point behind it
-                    local flat = Vector3.new(root.Position.X - e.root.Position.X, 0, root.Position.Z - e.root.Position.Z)
-                    if flat.Magnitude < 0.75 then
+                    -- one stable stand point. only snap when off it, so the body can swing.
+                    standAngle = (standAngle + (C.values.farmOrbit == false and 0 or 0.05)) % (math.pi * 2)
+                    local flat
+                    if C.values.farmOrbit == false then
                         local look = e.root.CFrame.LookVector
                         flat = Vector3.new(-look.X, 0, -look.Z)
+                    else
+                        flat = Vector3.new(math.cos(standAngle), 0, math.sin(standAngle))
                     end
                     if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, 1) end
                     flat = flat.Unit
-                    local dist = tonumber(C.values.farmDist) or 8
-                    if os.clock() - lastHit < 1.2 then dist = math.min(dist + 4, 18) end
-                    if os.clock() - (C.farmSidestep or 0) < 0.5 then
-                        orbit = orbit + 1.6
-                        dist = math.min(dist + 2, 18)
-                    end
-                    orbit = (orbit + (C.values.farmOrbit == false and 0 or 0.28)) % (math.pi * 2)
-                    local side = Vector3.new(-flat.Z, 0, flat.X)
-                    local spin = flat * math.cos(orbit) + side * math.sin(orbit)
-                    if spin.Magnitude > 0.05 then flat = spin.Unit end
-                    local height = tonumber(C.values.farmHeight) or 2
-                    local goalPos = e.root.Position + flat * dist + Vector3.new(0, height, 0)
-                    root.CFrame = CFrame.lookAt(goalPos, e.root.Position)
-                    root.AssemblyLinearVelocity = Vector3.zero
-                    if os.clock() - lastHit < 0.35 and os.clock() - (C.lastFarmDash or 0) > 0.75 then
-                        C.lastFarmDash = os.clock()
-                        C.farmSidestep = os.clock()
-                        C.send("Dash", true)
-                        C.send("Jump", true)
-                        task.delay(0.07, function()
-                            C.send("Dash", false)
-                            C.send("Jump", false)
-                        end)
+                    local dist = tonumber(C.values.farmDist) or 5
+                    if os.clock() - lastHit < 0.6 then dist = math.min(dist + 3, 10) end
+                    local height = tonumber(C.values.farmHeight) or 1
+                    local goal = e.root.Position + flat * dist + Vector3.new(0, height, 0)
+                    local off = (root.Position - goal).Magnitude
+                    if off > 2 then
+                        root.CFrame = CFrame.lookAt(goal, e.root.Position)
+                        root.AssemblyLinearVelocity = Vector3.zero
+                    else
+                        root.CFrame = CFrame.lookAt(root.Position, e.root.Position)
                     end
                     if e.model:GetAttribute("KnockedDown") then
                         guard(false)
-                        tap("Execute")
-                    elseif not C.parrying then
-                        guard(false)
-                        swing(e, root)
-                        if C.values.autoCrit and os.clock() - lastCrit > 1.5 then
-                            lastCrit = os.clock()
-                            tap("Critical")
+                        if os.clock() >= nextSwing then
+                            nextSwing = os.clock() + 0.4
+                            C.send("Execute", true)
+                            task.delay(0.08, function() C.send("Execute", false) end)
                         end
-                        guard(true)
+                    elseif not C.parrying and os.clock() >= nextSwing then
+                        nextSwing = os.clock() + 0.26
+                        guard(false)
+                        local look = e.root.Position - root.Position
+                        if look.Magnitude > 0.2 then
+                            C.send("M1", true, look.Unit)
+                            task.delay(0.06, function() C.send("M1", false) end)
+                        end
+                        if C.values.autoCrit and os.clock() - lastCrit > 1.6 then
+                            lastCrit = os.clock()
+                            C.send("Critical", true)
+                            task.delay(0.08, function() C.send("Critical", false) end)
+                        end
                     end
                     return
                 end
@@ -2105,6 +2104,94 @@ if inGame then
             end
         end)
     end
+end
+
+-- progression. phone jobs, veil, shrine kneel, raid ready. only calls in the client.
+if inGame then
+    local function remote(name)
+        local t = game:GetService("ReplicatedStorage"):FindFirstChild("Titan")
+        local r = t and t:FindFirstChild("Remotes")
+        return r and r:FindFirstChild(name)
+    end
+
+    local page = UI.page("Farm", "Progress")
+    local jobs = page.card(1, "Phone jobs")
+    jobs.label("Grade XP comes from sorcerer work. Clock in at Jujutsu Tech, then this sends MissionAction go, answer and ready.")
+    jobs.toggle("autoJob", "Auto job")
+    jobs.toggle("autoVeil", "Raise veil when nothing is nearby")
+    jobs.toggle("autoKneel", "Kneel at a shrine when close")
+    jobs.toggle("autoRaidReady", "Raid ready")
+    local status = jobs.label("idle")
+
+    local function fireJob(action)
+        local r = remote("MissionAction")
+        if r then pcall(function() r:FireServer(action) end) end
+    end
+
+    C.loop(3, function()
+        if not C.values.autoJob then return end
+        fireJob("go")
+        fireJob("answer")
+        fireJob("ready")
+        status.Text = "job actions sent"
+    end)
+
+    C.loop(4, function()
+        if C.values.autoVeil and not C.farming then
+            local _, _, root = C.parts()
+            if root then
+                local near = false
+                for _, e in ipairs(C.entities()) do
+                    if not e.player and C.hostile(e.model) and (e.root.Position - root.Position).Magnitude < 80 then near = true break end
+                end
+                if not near then
+                    C.send("Veil", true)
+                    task.delay(0.15, function() C.send("Veil", false) end)
+                    status.Text = "veil"
+                end
+            end
+        end
+        if C.values.autoKneel and type(fireproximityprompt) == "function" then
+            local _, _, root = C.parts()
+            if root then
+                for _, d in ipairs(workspace:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled and string.find(string.lower(d.Name .. (d.ActionText or "")), "kneel", 1, true) then
+                        local p = d.Parent
+                        local pos = p and (p:IsA("BasePart") and p.Position or p:IsA("Model") and p:GetPivot().Position)
+                        if pos and (pos - root.Position).Magnitude < 12 then
+                            pcall(fireproximityprompt, d)
+                            status.Text = "knelt"
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if C.values.autoRaidReady then
+            local r = remote("Raids")
+            if r then r:FireServer("Ready") status.Text = "raid ready" end
+        end
+    end)
+
+    local skills = page.card(2, "Skills in farm")
+    skills.label("Fires each hotbar name as an input while a farm is on. Output gates the moves. spend it at the shrine.")
+    skills.toggle("farmSkills", "Use hotbar skills while farming")
+    C.loop(1.2, function()
+        if not C.values.farmSkills or not C.farming then return end
+        local list = C.attr("Hotbar")
+        if type(list) == "string" then
+            local ok, decoded = pcall(function() return game:GetService("HttpService"):JSONDecode(list) end)
+            list = ok and decoded or nil
+        end
+        if type(list) ~= "table" then return end
+        for _, s in ipairs(list) do
+            local name = type(s) == "string" and s or (type(s) == "table" and s.name)
+            if type(name) == "string" and name ~= "" then
+                C.send(name, true)
+                task.delay(0.12, function() C.send(name, false) end)
+            end
+        end
+    end)
 end
 
 -- settings page, loaded last

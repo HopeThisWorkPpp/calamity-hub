@@ -765,47 +765,42 @@ if inGame then
                 if e then
                     now("Doing", FARMS[id].name)
                     now("Target", label(e.model))
-                    -- one stable stand point. only snap when off it, so the body can swing.
-                    standAngle = (standAngle + (C.values.farmOrbit == false and 0 or 0.05)) % (math.pi * 2)
-                    local flat
-                    if C.values.farmOrbit == false then
-                        local look = e.root.CFrame.LookVector
-                        flat = Vector3.new(-look.X, 0, -look.Z)
-                    else
-                        flat = Vector3.new(math.cos(standAngle), 0, math.sin(standAngle))
-                    end
+                    -- Starlink path. kill collision and autorotate, stand at a fixed offset, mouse1click.
+                    local depth = tonumber(C.values.farmDist) or 5
+                    local height = tonumber(C.values.farmHeight) or 1
+                    local look = e.root.CFrame.LookVector
+                    local flat = Vector3.new(-look.X, 0, -look.Z)
                     if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, 1) end
                     flat = flat.Unit
-                    local dist = tonumber(C.values.farmDist) or 5
-                    if os.clock() - lastHit < 0.6 then dist = math.min(dist + 3, 10) end
-                    local height = tonumber(C.values.farmHeight) or 1
-                    local goal = e.root.Position + flat * dist + Vector3.new(0, height, 0)
-                    local off = (root.Position - goal).Magnitude
-                    if off > 2 then
-                        root.CFrame = CFrame.lookAt(goal, e.root.Position)
-                        root.AssemblyLinearVelocity = Vector3.zero
-                    else
-                        root.CFrame = CFrame.lookAt(root.Position, e.root.Position)
+                    local goal = e.root.Position + flat * depth + Vector3.new(0, height, 0)
+                    if hum then hum.AutoRotate = false end
+                    for _, p in ipairs(body.Parent:GetDescendants()) do
+                        if p:IsA("BasePart") then p.CanCollide = false end
                     end
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                    root.CFrame = CFrame.lookAt(goal, e.root.Position)
                     if e.model:GetAttribute("KnockedDown") then
-                        guard(false)
                         if os.clock() >= nextSwing then
                             nextSwing = os.clock() + 0.4
                             C.send("Execute", true)
                             task.delay(0.08, function() C.send("Execute", false) end)
                         end
                     elseif not C.parrying and os.clock() >= nextSwing then
-                        nextSwing = os.clock() + 0.26
-                        guard(false)
-                        local look = e.root.Position - root.Position
-                        if look.Magnitude > 0.2 then
-                            C.send("M1", true, look.Unit)
-                            task.delay(0.06, function() C.send("M1", false) end)
+                        nextSwing = os.clock() + 0.14
+                        if type(mouse1click) == "function" then
+                            pcall(mouse1click)
+                        else
+                            local dir = e.root.Position - root.Position
+                            if dir.Magnitude > 0.2 then
+                                C.send("M1", true, dir.Unit)
+                                task.delay(0.05, function() C.send("M1", false) end)
+                            end
                         end
                         if C.values.autoCrit and os.clock() - lastCrit > 1.6 then
                             lastCrit = os.clock()
-                            C.send("Critical", true)
-                            task.delay(0.08, function() C.send("Critical", false) end)
+                            if type(keytap) == "function" then pcall(keytap, 82)
+                            else C.send("Critical", true) task.delay(0.08, function() C.send("Critical", false) end) end
                         end
                     end
                     return
@@ -2062,96 +2057,97 @@ if inGame then
     end
 end
 
--- jobs. the phone UI path, not a blind loop.
--- Phone:FireServer("In") clocks in when state is off. Phone.lua
--- MissionEvent OnClientEvent Kind "Call" sets MissionCall "ringing".
--- MissionAction:FireServer("answer") only then. "go" after the lines. "ready" on Arrive.
+-- jobs. Starlink path. the phone GUI, not a blind remote.
+-- Phone Screen has ClockInHit, Call has AnswerHit. firesignal on Activated.
+-- Dialogue advances with keytap(E) or the E button.
 if inGame then
-    local function remote(name)
-        local t = game:GetService("ReplicatedStorage"):FindFirstChild("Titan")
-        local r = t and t:FindFirstChild("Remotes")
-        return r and r:FindFirstChild(name)
-    end
-
+    local UIS = game:GetService("UserInputService")
     local page = UI.page("Farm", "Progress")
     local jobs = page.card(1, "Phone jobs")
-    jobs.label("Clock in at Jujutsu Tech. This sends Phone In, then answers the call the server actually sends.")
+    jobs.label("Opens the phone, clocks into Jujutsu Tech, answers the call, skips the lines. Same path Starlink uses.")
     jobs.toggle("autoJob", "Auto job")
-    jobs.toggle("autoKneel", "Kneel at a shrine when the prompt is in range")
-    jobs.toggle("autoRaidReady", "Raid ready")
     local status = jobs.label("idle")
 
-    local action = remote("MissionAction")
-    local phone = remote("Phone")
-    local event = remote("MissionEvent")
-
-    local function fire(name)
-        if action then pcall(function() action:FireServer(name) end) end
+    local function visible(gui)
+        local p = gui
+        while p and p ~= C.me.PlayerGui do
+            if p:IsA("GuiObject") and not p.Visible then return false end
+            if p:IsA("ScreenGui") and not p.Enabled then return false end
+            p = p.Parent
+        end
+        return p == C.me.PlayerGui
     end
 
-    if event and event.OnClientEvent then
-        C.connect(event.OnClientEvent, function(payload)
-            if not C.values.autoJob or type(payload) ~= "table" then return end
-            if payload.Kind == "Call" then
-                status.Text = "ringing " .. tostring(payload.Id)
-                task.delay(0.4, function()
-                    if not C.values.autoJob then return end
-                    fire("answer")
-                    status.Text = "answered"
-                    task.delay(0.6, function()
-                        if not C.values.autoJob then return end
-                        fire("go")
-                        status.Text = "go"
-                    end)
-                end)
-            elseif payload.Kind == "Arrive" then
-                task.delay(0.5, function()
-                    if not C.values.autoJob then return end
-                    fire("ready")
-                    status.Text = "ready"
-                end)
-            end
-        end)
+    local function click(btn)
+        if not btn or not visible(btn) or not btn:IsA("GuiButton") then return false end
+        if type(firesignal) == "function" then
+            local ok = pcall(firesignal, btn.Activated, nil, 1)
+            if ok then return true end
+        end
+        if type(fireclick) == "function" then
+            local ok = pcall(fireclick, btn)
+            if ok then return true end
+        end
+        return false
     end
 
-    C.loop(2, function()
+    local function tapE()
+        if type(keytap) == "function" then pcall(keytap, 69) return end
+        if type(keypress) == "function" then
+            pcall(keypress, 69)
+            task.delay(0.08, function() pcall(keyrelease, 69) end)
+        end
+    end
+
+    C.loop(0.6, function()
         if not C.values.autoJob then return end
-        local state = C.me:GetAttribute("PhoneState")
-        if phone and (state == nil or state == "off") then
-            pcall(function() phone:FireServer("In") end)
-            status.Text = "clocked in"
-        end
-        local call = C.me:GetAttribute("MissionCall")
-        if call == "ringing" then
-            fire("answer")
-            status.Text = "answer"
-        elseif call == "talking" then
-            fire("go")
-            status.Text = "go"
-        end
-    end)
+        local gui = C.me:FindFirstChild("PlayerGui")
+        if not gui then return end
 
-    C.loop(4, function()
-        if C.values.autoKneel and type(fireproximityprompt) == "function" then
-            local _, _, root = C.parts()
-            if root then
-                for _, d in ipairs(workspace:GetDescendants()) do
-                    if d:IsA("ProximityPrompt") and d.Enabled and string.find(string.lower(d.ActionText or ""), "kneel", 1, true) then
-                        local p = d.Parent
-                        local pos = p and (p:IsA("BasePart") and p.Position or p:IsA("Model") and p:GetPivot().Position)
-                        if pos and (pos - root.Position).Magnitude < 12 then
-                            pcall(fireproximityprompt, d)
-                            status.Text = "knelt"
-                            break
-                        end
-                    end
-                end
+        local phone = gui:FindFirstChild("Phone")
+        local screen = phone and phone:FindFirstChild("Screen", true)
+        local call = screen and screen:FindFirstChild("Call")
+        if call and visible(call) then
+            local answer = call:FindFirstChild("AnswerHit")
+            if answer and visible(answer) then
+                if click(answer) then status.Text = "answered" return end
             end
         end
-        if C.values.autoRaidReady then
-            local r = remote("Raids")
-            if r then r:FireServer("Ready") status.Text = "raid ready" end
+
+        local missions = gui:FindFirstChild("Missions")
+        local root = missions and missions:FindFirstChild("Root")
+        local talk = root and root:FindFirstChild("Talk")
+        if talk and visible(talk) then
+            local word = talk:FindFirstChild("WordE", true)
+            if word and visible(word) and string.lower(word.Text or "") == "next" then
+                tapE()
+                status.Text = "skip line"
+                return
+            end
         end
+
+        local phoneBtn = gui:FindFirstChild("PhoneButton", true)
+        local hit = phoneBtn and phoneBtn:FindFirstChild("Hit")
+        if not phone or not visible(phone) then
+            if click(hit) then status.Text = "opening phone" end
+            return
+        end
+
+        local home = screen and screen:FindFirstChild("Home")
+        local app = screen and screen:FindFirstChild("App")
+        if home and visible(home) then
+            local appHit = home:FindFirstChild("AppHit")
+            if click(appHit) then status.Text = "opening tech" end
+            return
+        end
+        if app and visible(app) then
+            local clock = app:FindFirstChild("ClockInHit")
+            if clock and visible(clock) then
+                if click(clock) then status.Text = "clocked in" end
+                return
+            end
+        end
+        status.Text = "waiting for call"
     end)
 end
 
